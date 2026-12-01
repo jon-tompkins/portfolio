@@ -1,0 +1,227 @@
+// Server-side GitHub access for /hq, using HQ_GITHUB_TOKEN.
+// Only three write calls exist: comment on an issue, remove the needs-jonto
+// label, and nothing else. Never merges, deploys, closes or edits labels.
+import { ASK_QUERY, NEEDS_LABEL, OWNER_LOGIN, githubToken } from './config';
+import { optionsFor, parseAskBody } from './parse';
+import type { AnswerInput, AnswerResult, Ask, AskComment } from './types';
+
+const API = 'https://api.github.com';
+export const DECISION_PREFIX = "Jonto's decision (via HQ inbox, ";
+
+type GhIssue = {
+  number: number;
+  title: string;
+  body: string | null;
+  html_url: string;
+  repository_url: string;
+  state: string;
+  updated_at: string;
+  comments: number;
+  labels: ({ name?: string } | string)[];
+  pull_request?: unknown;
+};
+type GhComment = { body?: string; created_at: string; html_url: string; user?: { login?: string } | null };
+
+export class GitHubError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+  }
+}
+
+async function gh<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = githubToken();
+  if (!token) throw new GitHubError('HQ_GITHUB_TOKEN is not set', 500);
+  const res = await fetch(`${API}${path}`, {
+    ...init,
+    cache: 'no-store',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'jonto-hq-inbox',
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...init.headers,
+    },
+  });
+  if (!res.ok) {
+    let msg = `${res.status}`;
+    try {
+      const j = await res.json();
+      if (j?.message) msg = `${res.status} ${j.message}`;
+    } catch {}
+    throw new GitHubError(`GitHub ${msg}`, res.status);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+const REPO_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+const repoOf = (repositoryUrl: string) => repositoryUrl.split('/').pop() || '';
+const hasLabel = (i: GhIssue) => i.labels.some((l) => (typeof l === 'string' ? l : l.name) === NEEDS_LABEL);
+
+async function listComments(repo: string, n: number, count: number): Promise<GhComment[]> {
+  // Newest last; fetch the last page window cheaply.
+  const perPage = 100;
+  const lastPage = Math.max(1, Math.ceil(count / perPage));
+  const page = await gh<GhComment[]>(`/repos/${OWNER_LOGIN}/${repo}/issues/${n}/comments?per_page=${perPage}&page=${lastPage}`);
+  if (lastPage > 1 && page.length < 5) {
+    const prev = await gh<GhComment[]>(`/repos/${OWNER_LOGIN}/${repo}/issues/${n}/comments?per_page=${perPage}&page=${lastPage - 1}`);
+    return [...prev, ...page];
+  }
+  return page;
+}
+
+function projectName(repo: string, title: string): string {
+  const m = /^\s*\[([^\]]{1,40})\]/.exec(title);
+  return m ? m[1].trim() : repo;
+}
+
+/** Every open needs-jonto issue across jon-tompkins repos the token can read. */
+export async function fetchAsks(): Promise<Ask[]> {
+  const issues: GhIssue[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const q = encodeURIComponent(ASK_QUERY);
+    const r = await gh<{ items: GhIssue[]; total_count: number }>(
+      `/search/issues?q=${q}&per_page=100&page=${page}&sort=created&order=asc`,
+    );
+    issues.push(...r.items);
+    if (r.items.length < 100 || issues.length >= r.total_count) break;
+  }
+
+  return Promise.all(
+    issues
+      .filter((i) => !i.pull_request)
+      .map(async (i): Promise<Ask> => {
+        const repo = repoOf(i.repository_url);
+        let recentComments: AskComment[] = [];
+        if (i.comments > 0) {
+          try {
+            const cs = await listComments(repo, i.number, i.comments);
+            recentComments = cs.slice(-3).map((c) => ({
+              author: c.user?.login || 'unknown',
+              createdAt: c.created_at,
+              body: c.body || '',
+            }));
+          } catch {
+            recentComments = [];
+          }
+        }
+        const parsed = parseAskBody(i.body);
+        return {
+          id: `${repo}#${i.number}`,
+          repo,
+          number: i.number,
+          url: i.html_url,
+          title: i.title.replace(/^\s*\[[^\]]{1,40}\]\s*/, ''),
+          project: projectName(repo, i.title),
+          body: i.body || '',
+          updatedAt: i.updated_at,
+          recentComments,
+          ...parsed,
+        };
+      }),
+  );
+}
+
+export function etStamp(d = new Date()): string {
+  const s = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(d);
+  return `${s} ET`;
+}
+
+export function decisionComment(key: string, label: string, note: string | undefined, when: string): string {
+  const head = `${DECISION_PREFIX}${when}): ${key} — ${label}`;
+  const n = note?.trim();
+  return n ? `${head}\n\nNote: ${n}` : head;
+}
+
+function parseId(id: string): { repo: string; number: number } | null {
+  const m = /^([^#]+)#(\d{1,7})$/.exec(id);
+  if (!m || !REPO_RE.test(m[1])) return null;
+  return { repo: m[1], number: Number(m[2]) };
+}
+
+/**
+ * Records one answer. Idempotent:
+ * - label already gone            -> already_answered, no new comment
+ * - an HQ decision comment exists -> no second comment; only remove the label
+ * - "comment" (Comment only)      -> posts the note, keeps the label; skips if the same text is already there
+ */
+export async function recordAnswer(a: AnswerInput, when = etStamp()): Promise<AnswerResult> {
+  const id = String(a.id || '');
+  const target = parseId(id);
+  if (!target) return { id, status: 'failed', message: 'Bad ask id.' };
+  const { repo, number } = target;
+  const note = typeof a.note === 'string' ? a.note.slice(0, 2000) : '';
+  try {
+    const issue = await gh<GhIssue>(`/repos/${OWNER_LOGIN}/${repo}/issues/${number}`);
+    if (issue.pull_request) return { id, status: 'failed', message: 'That is a pull request, not an ask.' };
+    if (issue.state !== 'open') return { id, status: 'failed', message: 'Issue is closed. Nothing was posted.', url: issue.html_url };
+
+    const opts = optionsFor(parseAskBody(issue.body));
+    const opt = opts.find((o) => o.key === a.key);
+    if (!opt) return { id, status: 'failed', message: 'That option is no longer in the issue. Reload and pick again.', url: issue.html_url };
+    if (opt.key === 'comment' && !note.trim()) return { id, status: 'failed', message: 'Comment only needs a note.' };
+
+    const comments = await listComments(repo, number, issue.comments);
+    const prior = comments.filter((c) => (c.body || '').startsWith(DECISION_PREFIX));
+
+    if (opt.key === 'comment') {
+      const tail = `): comment — Comment only\n\nNote: ${note.trim()}`;
+      if (prior.some((c) => (c.body || '').endsWith(tail))) {
+        return { id, status: 'already_answered', message: 'Same comment is already on the issue.', url: issue.html_url };
+      }
+      const c = await gh<GhComment>(`/repos/${OWNER_LOGIN}/${repo}/issues/${number}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ body: decisionComment(opt.key, opt.label, note, when) }),
+      });
+      return { id, status: 'commented', message: 'Comment posted. needs-jonto kept.', url: c.html_url };
+    }
+
+    // Retry after a partial failure: the newest comment on the issue is already
+    // this exact HQ decision, so do not post it twice.
+    const last = comments[comments.length - 1];
+    const sameKey = `): ${opt.key} — `;
+    const priorDecision = last && (last.body || '').startsWith(DECISION_PREFIX) && (last.body || '').includes(sameKey) ? last : undefined;
+
+    if (!hasLabel(issue)) {
+      const answered = priorDecision || prior[prior.length - 1];
+      return {
+        id,
+        status: 'already_answered',
+        message: answered ? 'Already answered from HQ. No new comment.' : 'needs-jonto was already removed. No comment posted.',
+        url: answered?.html_url || issue.html_url,
+      };
+    }
+
+    let url = priorDecision?.html_url;
+    if (!priorDecision) {
+      const c = await gh<GhComment>(`/repos/${OWNER_LOGIN}/${repo}/issues/${number}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ body: decisionComment(opt.key, opt.label, note, when) }),
+      });
+      url = c.html_url;
+    }
+    try {
+      await gh(`/repos/${OWNER_LOGIN}/${repo}/issues/${number}/labels/${encodeURIComponent(NEEDS_LABEL)}`, { method: 'DELETE' });
+    } catch (e) {
+      if (!(e instanceof GitHubError && e.status === 404)) {
+        return { id, status: 'failed', message: `Comment posted, but removing needs-jonto failed (${(e as Error).message}). Submit again to retry; it will not comment twice.`, url };
+      }
+    }
+    return {
+      id,
+      status: 'recorded',
+      message: priorDecision ? 'Earlier HQ comment found; removed needs-jonto.' : 'Comment posted; needs-jonto removed.',
+      url,
+    };
+  } catch (e) {
+    return { id, status: 'failed', message: (e as Error).message || 'GitHub request failed.' };
+  }
+}
