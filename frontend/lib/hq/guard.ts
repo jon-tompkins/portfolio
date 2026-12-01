@@ -1,6 +1,7 @@
 // Request guards shared by the /api/hq route handlers.
 import { NextRequest, NextResponse } from 'next/server';
 import { NO_STORE_HEADERS, SESSION_COOKIE } from './config';
+import { requestIsSameOrigin } from './origin';
 import { ownerFromCookie } from './password';
 
 export function json(body: unknown, status = 200): NextResponse {
@@ -14,10 +15,7 @@ export function isOwnerRequest(req: NextRequest): boolean {
 
 /** Rejects cross-site POSTs (the session cookie is SameSite=Lax; this is belt and braces). */
 export function sameOrigin(req: NextRequest): boolean {
-  const origin = req.headers.get('origin');
-  if (!origin || origin !== req.nextUrl.origin) return false;
-  const site = req.headers.get('sec-fetch-site');
-  return !site || site === 'same-origin';
+  return requestIsSameOrigin(req.headers.get('origin'), req.headers.get('sec-fetch-site'), req.nextUrl.origin);
 }
 
 export const UNAUTHORIZED = { error: 'unauthorized' } as const;

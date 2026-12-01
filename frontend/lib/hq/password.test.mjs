@@ -1,6 +1,7 @@
 // Run: npm run test:hq
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { requestIsSameOrigin } from './origin.ts';
 import { ownerFromCookie, signInWithPassword } from './password.ts';
 import { isOwner, readSession } from './session.ts';
 
@@ -12,6 +13,19 @@ function useEnv(password, secret) {
   if (secret === undefined) delete process.env.HQ_SESSION_SECRET;
   else process.env.HQ_SESSION_SECRET = secret;
 }
+
+test('form posts with Origin null are same-origin only when the browser says so', () => {
+  const here = 'https://www.jonto.xyz';
+  assert.equal(requestIsSameOrigin(here, 'same-origin', here), true);
+  assert.equal(requestIsSameOrigin(here, null, here), true);
+  // Chrome + Referrer-Policy: no-referrer on a same-origin form POST.
+  assert.equal(requestIsSameOrigin('null', 'same-origin', here), true);
+  assert.equal(requestIsSameOrigin('null', null, here), false);
+  assert.equal(requestIsSameOrigin('null', 'cross-site', here), false);
+  assert.equal(requestIsSameOrigin('https://evil.example', 'cross-site', here), false);
+  assert.equal(requestIsSameOrigin('https://evil.example', 'same-origin', here), false);
+  assert.equal(requestIsSameOrigin(null, 'same-origin', here), false);
+});
 
 test('wrong or missing password never opens an owner session, and missing env fails closed', () => {
   const previous = { password: process.env.HQ_PASSWORD, secret: process.env.HQ_SESSION_SECRET };
