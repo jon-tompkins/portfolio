@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:hq": "node --import ./lib/hq/ts-ext-register.mjs --test lib/hq/parse.test.mjs lib/hq/password.test.mjs"
+    "test:hq": "node --import ./lib/hq/ts-ext-register.mjs --test lib/hq/parse.test.mjs lib/hq/password.test.mjs lib/hq/office.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.7.0",

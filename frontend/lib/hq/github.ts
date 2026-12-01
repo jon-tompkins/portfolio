@@ -23,8 +23,10 @@ type GhIssue = {
 type GhComment = { body?: string; created_at: string; html_url: string; user?: { login?: string } | null };
 
 export class GitHubError extends Error {
-  constructor(message: string, public status: number) {
+  status: number;
+  constructor(message: string, status: number) {
     super(message);
+    this.status = status;
   }
 }
 
@@ -121,6 +123,70 @@ export async function fetchAsks(): Promise<Ask[]> {
         };
       }),
   );
+}
+
+export type OfficeSearchIssue = {
+  number: number;
+  title: string;
+  url: string;
+  repo: string;
+  labels: string[];
+  pullRequest: boolean;
+};
+
+function labelsOf(issue: GhIssue): string[] {
+  const names: string[] = [];
+  for (const label of issue.labels) {
+    const name = (typeof label === 'string' ? label : label.name || '').toLowerCase();
+    if (name) names.push(name);
+  }
+  return names;
+}
+
+/** Open issues (not pull requests) for one GitHub search query. Read-only. */
+export async function searchOpenIssues(query: string): Promise<{ issues: OfficeSearchIssue[]; incomplete: boolean }> {
+  const issues: OfficeSearchIssue[] = [];
+  let incomplete = false;
+  let seen = 0;
+  for (let page = 1; page <= 10; page++) {
+    const q = encodeURIComponent(query);
+    const r = await gh<{ items?: GhIssue[]; total_count?: number; incomplete_results?: boolean }>(
+      `/search/issues?q=${q}&per_page=100&page=${page}`,
+    );
+    if (r.incomplete_results) incomplete = true;
+    const batch = r.items ?? [];
+    for (const item of batch) {
+      const repo = repoOf(item.repository_url);
+      if (!repo || !item.number) continue;
+      issues.push({
+        number: item.number,
+        title: item.title || '',
+        url: item.html_url,
+        repo,
+        labels: labelsOf(item),
+        pullRequest: Boolean(item.pull_request),
+      });
+    }
+    seen += batch.length;
+    const total = r.total_count ?? seen;
+    if (batch.length < 100 || seen >= total) break;
+  }
+  return { issues, incomplete };
+}
+
+/**
+ * Whether HQ_GITHUB_TOKEN can read this repo.
+ * 404 and 403 mean it cannot. Callers must show unknown counts, never zero.
+ */
+export async function readRepoAccess(repo: string): Promise<'visible' | 'unknown'> {
+  if (!REPO_RE.test(repo)) return 'unknown';
+  try {
+    await gh(`/repos/${OWNER_LOGIN}/${encodeURIComponent(repo)}`);
+    return 'visible';
+  } catch (e) {
+    if (e instanceof GitHubError && (e.status === 404 || e.status === 403)) return 'unknown';
+    throw e;
+  }
 }
 
 export function etStamp(d = new Date()): string {
