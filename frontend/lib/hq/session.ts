@@ -1,5 +1,6 @@
-// Signed, httpOnly session cookie for /hq. Holds only the GitHub login and id;
-// the OAuth access token is discarded right after sign-in.
+// Signed, httpOnly session cookie for /hq. Holds only the owner login and id.
+// Password sign-in writes that pair; a GitHub OAuth callback, if used, still
+// discards the access token after the check.
 import { createHmac, timingSafeEqual } from 'crypto';
 import { OWNER_ID, OWNER_LOGIN, SESSION_TTL_SECONDS, sessionSecret } from './config';
 
@@ -35,6 +36,6 @@ export function readSession(cookie: string | undefined): HqUser | null {
   }
 }
 
-export function isOwner(user: HqUser | null): boolean {
+export function isOwner(user: HqUser | null): user is HqUser {
   return Boolean(user && user.id === OWNER_ID && user.login.toLowerCase() === OWNER_LOGIN);
 }
