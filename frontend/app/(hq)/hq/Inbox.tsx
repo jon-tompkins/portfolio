@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import type { AnswerResult, Ask, AskOption } from '@/lib/hq/types';
+import { HqHeader } from './HqHeader';
 
 // Mirrors FALLBACK_OPTIONS in lib/hq/parse.ts (kept here so no server code ships to the browser).
 const FALLBACK: AskOption[] = [
@@ -225,22 +226,11 @@ export default function Inbox({ initialAsks, loadError, login }: { initialAsks: 
 
   return (
     <div className="pb-32">
-      <header className="sticky top-0 z-10 border-b border-zinc-900 bg-zinc-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight">HQ inbox</h1>
-            <p className="text-xs text-zinc-500">
-              {initialAsks.length} open ask{initialAsks.length === 1 ? '' : 's'} · signed in as {login}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <a href="/hq" className="rounded-lg border border-zinc-800 px-3 py-1.5 text-xs hover:bg-zinc-900">Reload</a>
-            <form action="/api/hq/auth/logout" method="post">
-              <button className="rounded-lg border border-zinc-800 px-3 py-1.5 text-xs hover:bg-zinc-900">Sign out</button>
-            </form>
-          </div>
-        </div>
-      </header>
+      <HqHeader
+        title="HQ inbox"
+        subtitle={`${initialAsks.length} open ask${initialAsks.length === 1 ? '' : 's'} · signed in as ${login}`}
+        current="inbox"
+      />
 
       <main className="mx-auto max-w-3xl px-4 pt-4">
         {loadError && (
