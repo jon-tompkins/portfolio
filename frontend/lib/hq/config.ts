@@ -12,6 +12,7 @@ export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 export const NEEDS_LABEL = 'needs-jonto';
 export const ASK_QUERY = `is:open is:issue label:${NEEDS_LABEL} user:${OWNER_LOGIN}`;
 
+/** Optional GitHub OAuth. Not required for /hq; the password gate does not read these. */
 export function oauthConfig(): { clientId: string; clientSecret: string } | null {
   const clientId = process.env.HQ_GITHUB_CLIENT_ID;
   const clientSecret = process.env.HQ_GITHUB_CLIENT_SECRET;
@@ -23,6 +24,17 @@ export function oauthConfig(): { clientId: string; clientSecret: string } | null
 export function sessionSecret(): string | null {
   const s = process.env.HQ_SESSION_SECRET;
   return s && s.length >= 32 ? s : null;
+}
+
+/** Site password. Missing or empty => the gate stays shut and no asks are loaded. */
+export function hqPassword(): string | null {
+  const password = process.env.HQ_PASSWORD;
+  return password ? password : null;
+}
+
+/** True only when a password is set and the session cookie can be signed. */
+export function passwordGateReady(): boolean {
+  return Boolean(hqPassword() && sessionSecret());
 }
 
 /** Server token used to read issues and to comment / remove the label. */
