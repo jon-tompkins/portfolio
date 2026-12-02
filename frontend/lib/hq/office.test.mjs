@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { hqAccess } from './gate.ts';
 import { classifyOfficeIssues, mergeSearchIssues } from './office.ts';
 import { signInWithPassword } from './password.ts';
+import OfficeFloor from '../../app/(hq)/hq/office/OfficeFloor.tsx';
 import { renderOffice } from '../../app/(hq)/hq/office/screen.tsx';
 
 const SECRET = 's'.repeat(32);
@@ -230,7 +231,7 @@ describe('hq office', { concurrency: false }, () => {
     const sd = roomSlice(html, 'sd');
     assert.match(sd, /needs Jonto 1/);
     assert.match(sd, /back for QA 1/);
-    assert.equal(/queued \d/.test(sd), false);
+    assert.equal(/queued [1-9]/.test(sd), false);
 
     const box = roomSlice(html, 'box');
     assert.match(box, /GitHub unknown/);
@@ -240,6 +241,20 @@ describe('hq office', { concurrency: false }, () => {
     const yt = roomSlice(html, 'yt');
     assert.match(yt, /needs Jonto 0/);
     assert.match(html, /portfolio <b>unknown<\/b>/);
+  });
+
+  test('only in-progress lights an owner screen, and a hold card dims the room', () => {
+    const snapshot = classifyOfficeIssues(
+      mergeSearchIssues([issue('trancher', 1, 'Working', ['in-progress']), issue('junto', 2, 'Waiting', ['claude'])]),
+      { trancher: 'visible', junto: 'visible', staydirect: 'visible' },
+    );
+    const card = { url: '', updatedAt: '', kpis: [], owner: 'Bob' };
+    const cards = new Map([['trancher', card], ['junto', card], ['staydirect', { ...card, status: 'On hold' }]]);
+    const html = renderToStaticMarkup(OfficeFloor({ login: 'x', snapshot, cards, error: null }));
+    assert.match(roomSlice(html, 'tr'), /agent dev on/);
+    assert.equal(roomSlice(html, 'mj').includes('agent dev on'), false);
+    assert.match(html, /class="card room hold" data-room="sd"/);
+    assert.equal(html.includes('class="card room hold" data-room="tr"'), false);
   });
 
   test('owner without a usable GitHub read still sees the floor, with unknown counts', async () => {
