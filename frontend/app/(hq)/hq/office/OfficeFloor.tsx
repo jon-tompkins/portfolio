@@ -1,5 +1,7 @@
 import type { CSSProperties } from 'react';
 import { HqHeader } from '../HqHeader';
+import { ProjectGrid } from './ProjectGrid';
+import { projectSlug, type ProjectCard } from '@/lib/hq/projects';
 import { OFFICE_CSS } from './floor-css';
 import { CLAUDE, EGG, HALL_WALKERS, HOT, LAD, QUIET, SUITE_BOTS, type DrawingBot } from './drawing';
 import { OFFICE_ROOMS, type Count, type OfficeIssue, type OfficeRoom, type OfficeSnapshot, type RoomId } from '@/lib/hq/office';
@@ -105,7 +107,8 @@ function Suite({ room }: { room: OfficeRoom }) {
         <div>
           <h2>
             <i className={`health ${room.health}`} />
-            <span className="suite-no">Suite {room.no}</span> {room.name}
+            <span className="suite-no">Suite {room.no}</span>{' '}
+            <a href={`/hq/p/${projectSlug(room.repo)}`}>{room.name}</a>
           </h2>
           <div className="state">{room.state}</div>
         </div>
@@ -170,10 +173,12 @@ function visibleNeeds(snapshot: OfficeSnapshot | null): number | null {
 export default function OfficeFloor({
   login,
   snapshot,
+  cards,
   error,
 }: {
   login: string;
   snapshot: OfficeSnapshot | null;
+  cards: Map<string, ProjectCard> | null;
   error: string | null;
 }) {
   const totals = snapshot?.totals ?? { needs: null, queued: null, wip: null, back: null };
@@ -205,6 +210,7 @@ export default function OfficeFloor({
   return (
     <div>
       <HqHeader title="HQ office" subtitle={`signed in as ${login}`} current="office" wide titleTag="p" />
+      <ProjectGrid snapshot={snapshot} cards={cards} />
       <div className="hq-office-scroll">
         <div className="hq-office" data-floor="office">
           <style>{OFFICE_CSS}</style>

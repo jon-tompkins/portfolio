@@ -292,3 +292,53 @@ export async function recordAnswer(a: AnswerInput, when = etStamp()): Promise<An
     return { id, status: 'failed', message: (e as Error).message || 'GitHub request failed.' };
   }
 }
+
+/** Private repo holding one project-card issue per project. */
+export const CARD_REPO = 'agent-dashboard';
+
+export type RepoIssue = {
+  number: number;
+  title: string;
+  url: string;
+  body: string | null;
+  labels: string[];
+  assignees: string[];
+  updatedAt: string;
+};
+
+type GhRepoIssue = GhIssue & { assignees?: { login?: string }[] };
+
+/** Open issues (no pull requests), newest activity first. Null when the token cannot read the repo. */
+export async function fetchRepoIssues(repo: string, query = ''): Promise<RepoIssue[] | null> {
+  if (!REPO_RE.test(repo)) return null;
+  const out: RepoIssue[] = [];
+  try {
+    for (let page = 1; page <= 10; page++) {
+      const batch = await gh<GhRepoIssue[]>(
+        `/repos/${OWNER_LOGIN}/${encodeURIComponent(repo)}/issues?state=open&sort=updated&per_page=100&page=${page}${query}`,
+      );
+      for (const i of batch) {
+        if (i.pull_request) continue;
+        out.push({
+          number: i.number,
+          title: i.title,
+          url: i.html_url,
+          body: i.body,
+          labels: labelsOf(i),
+          assignees: (i.assignees ?? []).flatMap((a) => (a.login ? [a.login] : [])),
+          updatedAt: i.updated_at,
+        });
+      }
+      if (batch.length < 100) break;
+    }
+  } catch (e) {
+    if (e instanceof GitHubError && (e.status === 404 || e.status === 403)) return null;
+    throw e;
+  }
+  return out;
+}
+
+/** Only cards written by the owner's account count. */
+export function fetchCardIssues(): Promise<RepoIssue[] | null> {
+  return fetchRepoIssues(CARD_REPO, `&labels=project-card&creator=${OWNER_LOGIN}`);
+}

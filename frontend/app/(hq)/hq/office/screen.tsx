@@ -1,6 +1,7 @@
 import { GateFor } from '../Gate';
 import { hqAccess } from '@/lib/hq/gate';
 import { fetchOfficeSnapshot, type OfficeSnapshot } from '@/lib/hq/office';
+import { fetchCards, type ProjectCard } from '@/lib/hq/projects';
 import OfficeFloor from './OfficeFloor';
 
 /** Owner sees the floor. Everyone else sees the same password gate as /hq, with no office data. */
@@ -15,5 +16,11 @@ export async function renderOffice({ cookie, auth }: { cookie?: string; auth?: s
   } catch (e) {
     error = (e as Error).message || 'Could not load GitHub issues.';
   }
-  return <OfficeFloor login={access.login} snapshot={snapshot} error={error} />;
+  let cards: Map<string, ProjectCard> | null = null;
+  try {
+    cards = await fetchCards();
+  } catch {
+    cards = null; // shown as unknown
+  }
+  return <OfficeFloor login={access.login} snapshot={snapshot} cards={cards} error={error} />;
 }

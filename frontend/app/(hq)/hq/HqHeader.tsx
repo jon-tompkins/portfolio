@@ -7,7 +7,7 @@ export function HqHeader({
 }: {
   title: string;
   subtitle: string;
-  current: 'inbox' | 'office';
+  current: 'inbox' | 'office' | 'project';
   wide?: boolean;
   titleTag?: 'h1' | 'p';
 }) {
@@ -41,7 +41,7 @@ export function HqHeader({
             {tab('office', '/hq/office', 'Office')}
           </nav>
           <a
-            href={current === 'inbox' ? '/hq' : '/hq/office'}
+            href={current === 'inbox' ? '/hq' : current === 'office' ? '/hq/office' : ''}
             className="rounded-lg border border-zinc-800 px-3 py-1.5 text-xs hover:bg-zinc-900"
           >
             Reload
