@@ -23,7 +23,10 @@ export function ProjectGrid({ snapshot, cards }: { snapshot: OfficeSnapshot | nu
             className="flex flex-col gap-2 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 hover:border-zinc-600"
           >
             <span className="flex items-baseline justify-between gap-3">
-              <span className="font-semibold">{meta.name}</span>
+              <span className="font-semibold">
+                {meta.name}
+                {card?.status ? <span className="ml-2 text-xs font-normal text-amber-300">{card.status}</span> : null}
+              </span>
               <span className="text-xs text-zinc-500">{card?.owner ?? (cards ? 'no owner set' : 'owner unknown')}</span>
             </span>
             <span className="line-clamp-2 text-sm text-zinc-400">
