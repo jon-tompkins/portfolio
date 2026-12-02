@@ -267,10 +267,17 @@ export function parseAskBody(body: string | null | undefined): ParsedAsk {
   };
 }
 
+/** Comment-only is not parsed from the issue. The label string is part of the posted comment, so it stays stable. */
+export const COMMENT_ONLY: AskOption = {
+  key: 'comment',
+  label: 'Comment only',
+  detail: 'Posts your note. Keeps the needs-jonto label.',
+};
+
 export const FALLBACK_OPTIONS: AskOption[] = [
   { key: 'approve', label: 'Approve' },
   { key: 'deny', label: 'Deny' },
-  { key: 'comment', label: 'Comment only', detail: 'Posts your note. Keeps the needs-jonto label.' },
+  COMMENT_ONLY,
 ];
 
 /** Options the inbox offers for an ask (parsed, or the safe fallback). */

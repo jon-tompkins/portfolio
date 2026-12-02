@@ -2,7 +2,8 @@
 // Only three write calls exist: comment on an issue, remove the needs-jonto
 // label, and nothing else. Never merges, deploys, closes or edits labels.
 import { ASK_QUERY, NEEDS_LABEL, OWNER_LOGIN, githubToken } from './config';
-import { optionsFor, parseAskBody } from './parse';
+import { resolveAnswer } from './answer';
+import { parseAskBody } from './parse';
 import type { AnswerInput, AnswerResult, Ask, AskComment } from './types';
 
 const API = 'https://api.github.com';
@@ -217,35 +218,35 @@ function parseId(id: string): { repo: string; number: number } | null {
  * Records one answer. Idempotent:
  * - label already gone            -> already_answered, no new comment
  * - an HQ decision comment exists -> no second comment; only remove the label
- * - "comment" (Comment only)      -> posts the note, keeps the label; skips if the same text is already there
+ * - note only, or key "comment"   -> posts the note, keeps every label; skips if the same text is already there
+ * A decision comment removes needs-jonto and no other label. A comment never does.
  */
 export async function recordAnswer(a: AnswerInput, when = etStamp()): Promise<AnswerResult> {
   const id = String(a.id || '');
   const target = parseId(id);
   if (!target) return { id, status: 'failed', message: 'Bad ask id.' };
   const { repo, number } = target;
-  const note = typeof a.note === 'string' ? a.note.slice(0, 2000) : '';
   try {
     const issue = await gh<GhIssue>(`/repos/${OWNER_LOGIN}/${repo}/issues/${number}`);
     if (issue.pull_request) return { id, status: 'failed', message: 'That is a pull request, not an ask.' };
     if (issue.state !== 'open') return { id, status: 'failed', message: 'Issue is closed. Nothing was posted.', url: issue.html_url };
 
-    const opts = optionsFor(parseAskBody(issue.body));
-    const opt = opts.find((o) => o.key === a.key);
-    if (!opt) return { id, status: 'failed', message: 'That option is no longer in the issue. Reload and pick again.', url: issue.html_url };
-    if (opt.key === 'comment' && !note.trim()) return { id, status: 'failed', message: 'Comment only needs a note.' };
+    // The option list is read from the issue again. The client's label is never trusted.
+    const resolved = resolveAnswer(issue.body, a.key, a.note);
+    if (!resolved.ok) return { id, status: 'failed', message: resolved.message, url: issue.html_url };
 
     const comments = await listComments(repo, number, issue.comments);
     const prior = comments.filter((c) => (c.body || '').startsWith(DECISION_PREFIX));
 
-    if (opt.key === 'comment') {
-      const tail = `): comment — Comment only\n\nNote: ${note.trim()}`;
+    if (resolved.mode === 'comment') {
+      // Post the note and return. Do not touch labels.
+      const tail = `): ${resolved.key} — ${resolved.label}\n\nNote: ${resolved.note}`;
       if (prior.some((c) => (c.body || '').endsWith(tail))) {
         return { id, status: 'already_answered', message: 'Same comment is already on the issue.', url: issue.html_url };
       }
       const c = await gh<GhComment>(`/repos/${OWNER_LOGIN}/${repo}/issues/${number}/comments`, {
         method: 'POST',
-        body: JSON.stringify({ body: decisionComment(opt.key, opt.label, note, when) }),
+        body: JSON.stringify({ body: decisionComment(resolved.key, resolved.label, resolved.note, when) }),
       });
       return { id, status: 'commented', message: 'Comment posted. needs-jonto kept.', url: c.html_url };
     }
@@ -253,7 +254,7 @@ export async function recordAnswer(a: AnswerInput, when = etStamp()): Promise<An
     // Retry after a partial failure: the newest comment on the issue is already
     // this exact HQ decision, so do not post it twice.
     const last = comments[comments.length - 1];
-    const sameKey = `): ${opt.key} — `;
+    const sameKey = `): ${resolved.key} — `;
     const priorDecision = last && (last.body || '').startsWith(DECISION_PREFIX) && (last.body || '').includes(sameKey) ? last : undefined;
 
     if (!hasLabel(issue)) {
@@ -270,7 +271,7 @@ export async function recordAnswer(a: AnswerInput, when = etStamp()): Promise<An
     if (!priorDecision) {
       const c = await gh<GhComment>(`/repos/${OWNER_LOGIN}/${repo}/issues/${number}/comments`, {
         method: 'POST',
-        body: JSON.stringify({ body: decisionComment(opt.key, opt.label, note, when) }),
+        body: JSON.stringify({ body: decisionComment(resolved.key, resolved.label, resolved.note, when) }),
       });
       url = c.html_url;
     }

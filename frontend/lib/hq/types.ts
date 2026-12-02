@@ -30,7 +30,8 @@ export type Ask = ParsedAsk & {
   recentComments: AskComment[];
 };
 
-export type AnswerInput = { id: string; key: string; note?: string };
+/** `key` omitted, blank, or `comment` with a note is a comment. A real option key is a decision. */
+export type AnswerInput = { id: string; key?: string; note?: string };
 
 export type AnswerStatus = 'recorded' | 'already_answered' | 'commented' | 'failed';
 
