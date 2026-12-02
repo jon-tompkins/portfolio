@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { answerPayload } from '@/lib/hq/answer';
 import type { AnswerResult, Ask, AskOption } from '@/lib/hq/types';
 import { HqHeader } from './HqHeader';
 
@@ -46,25 +47,48 @@ const STATUS_WORD: Record<AnswerResult['status'], string> = {
   failed: 'Failed',
 };
 
+/** Drops a repeated lead-in so "Comment posted. Comment posted. …" stays one sentence. */
+function statusDetail(result: AnswerResult): string {
+  const prefix = `${STATUS_WORD[result.status]}.`;
+  return result.message.startsWith(prefix) ? result.message.slice(prefix.length).trim() : result.message;
+}
+
 function AskCard({
   ask,
   draft,
   result,
+  sending,
+  locked,
   onPick,
   onNote,
+  onSubmit,
 }: {
   ask: Ask;
   draft: Draft;
   result?: AnswerResult;
+  sending: boolean;
+  locked: boolean;
   onPick: (key: string) => void;
   onNote: (note: string) => void;
+  onSubmit: () => void;
 }) {
   const options = ask.parsed ? ask.options : FALLBACK;
-  const done = result && result.status !== 'failed';
+  const done = Boolean(result && result.status !== 'failed');
+  const payload = answerPayload(draft);
+  const noteOnly = Boolean(payload && payload.key === 'comment' && !draft.key);
+  const commentNeedsNote = draft.key === 'comment' && !draft.note.trim();
+  const canSend = Boolean(payload) && !done;
+
+  let buttonLabel = 'Submit';
+  if (sending) buttonLabel = 'Sending…';
+  else if (done && result?.status === 'commented') buttonLabel = 'Note sent';
+  else if (done) buttonLabel = 'Submitted';
+  else if (noteOnly) buttonLabel = 'Send note';
+
   return (
     <article
       id={ask.id}
-      className={`rounded-2xl border p-4 sm:p-5 ${done ? 'border-emerald-900/60 bg-zinc-900/30 opacity-70' : 'border-zinc-800 bg-zinc-900/60'}`}
+      className={`scroll-mb-28 rounded-2xl border p-4 sm:p-5 ${done ? 'border-emerald-900/60 bg-zinc-900/30' : 'border-zinc-800 bg-zinc-900/60'}`}
     >
       <header className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h3 className="text-base font-semibold leading-snug sm:text-lg">{ask.title}</h3>
@@ -126,18 +150,62 @@ function AskCard({
         })}
       </div>
 
-      <label className="mt-3 block">
-        <span className="sr-only">Note</span>
-        <textarea
-          value={draft.note}
-          disabled={done}
-          onChange={(e) => onNote(e.target.value)}
-          rows={2}
-          maxLength={2000}
-          placeholder={draft.key === 'comment' ? 'Note (required for Comment only)' : 'Optional note'}
-          className="w-full resize-y rounded-xl border border-zinc-800 bg-zinc-950/60 px-3 py-2 text-sm placeholder:text-zinc-600 focus:border-zinc-500 focus:outline-none"
-        />
-      </label>
+      <form
+        className="mt-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (canSend && !locked) onSubmit();
+        }}
+      >
+        <label className="block">
+          <span className="sr-only">Note for {ask.title}</span>
+          <textarea
+            value={draft.note}
+            disabled={done}
+            onChange={(e) => onNote(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && canSend && !locked) {
+                e.preventDefault();
+                onSubmit();
+              }
+            }}
+            rows={2}
+            maxLength={2000}
+            placeholder={
+              draft.key === 'comment' ? 'Note (required for Comment only)' : draft.key ? 'Optional note' : 'Note (sends alone as a comment)'
+            }
+            className="w-full resize-y rounded-xl border border-zinc-800 bg-zinc-950/60 px-3 py-2 text-base placeholder:text-zinc-600 focus:border-zinc-500 focus:outline-none sm:text-sm"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={!canSend || locked}
+          className={`mt-2 flex min-h-12 w-full items-center justify-center rounded-xl px-4 py-3 text-base font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
+            sending
+              ? 'cursor-wait bg-sky-600 text-zinc-950'
+              : 'bg-sky-500 text-zinc-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500'
+          }`}
+        >
+          {buttonLabel}
+        </button>
+        {!done && noteOnly && (
+          <p className="mt-1.5 text-xs leading-snug text-zinc-400">Posts your note as a comment and keeps needs-jonto.</p>
+        )}
+        {!done && commentNeedsNote && (
+          <p className="mt-1.5 text-xs leading-snug text-amber-300">Add a note to send Comment only.</p>
+        )}
+      </form>
+
+      {result && (
+        <p role="status" aria-live="polite" className={`mt-3 rounded-lg border px-3 py-2 text-sm ${STATUS_STYLE[result.status]}`}>
+          <strong>{STATUS_WORD[result.status]}.</strong> {statusDetail(result)}{' '}
+          {result.url && (
+            <a href={result.url} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2">
+              View
+            </a>
+          )}
+        </p>
+      )}
 
       {(ask.parsed || ask.recentComments.length > 0) && (
         <details className="mt-2 text-sm text-zinc-400">
@@ -155,17 +223,6 @@ function AskCard({
           ))}
         </details>
       )}
-
-      {result && (
-        <p className={`mt-3 rounded-lg border px-3 py-2 text-sm ${STATUS_STYLE[result.status]}`}>
-          <strong>{STATUS_WORD[result.status]}.</strong> {result.message}{' '}
-          {result.url && (
-            <a href={result.url} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2">
-              View
-            </a>
-          )}
-        </p>
-      )}
     </article>
   );
 }
@@ -173,8 +230,9 @@ function AskCard({
 export default function Inbox({ initialAsks, loadError, login }: { initialAsks: Ask[]; loadError: string | null; login: string }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [results, setResults] = useState<Record<string, AnswerResult>>({});
-  const [busy, setBusy] = useState(false);
+  const [sendingIds, setSendingIds] = useState<string[] | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const sendingLock = useRef(false);
 
   const groups = useMemo(() => {
     const m = new Map<string, Ask[]>();
@@ -184,32 +242,48 @@ export default function Inbox({ initialAsks, loadError, login }: { initialAsks: 
       .map(([project, asks]) => [project, asks.sort((x, y) => x.repo.localeCompare(y.repo) || x.number - y.number)] as const);
   }, [initialAsks]);
 
-  const pending = initialAsks.filter((a) => {
-    const d = drafts[a.id];
-    const r = results[a.id];
-    return d?.key && (!r || r.status === 'failed');
+  const open = (ask: Ask) => {
+    const result = results[ask.id];
+    return !result || result.status === 'failed';
+  };
+  const ready = initialAsks.filter((a) => open(a) && answerPayload(drafts[a.id] || { note: '' }));
+  const commentNeedsNote = initialAsks.filter((a) => {
+    const draft = drafts[a.id];
+    return open(a) && draft?.key === 'comment' && !draft.note.trim();
   });
-  const missingNote = pending.filter((a) => drafts[a.id]?.key === 'comment' && !drafts[a.id]?.note.trim());
   const answeredCount = Object.values(results).filter((r) => r.status !== 'failed').length;
   const failedCount = Object.values(results).filter((r) => r.status === 'failed').length;
 
   const setDraft = (id: string, patch: Partial<Draft>) =>
     setDrafts((d) => ({ ...d, [id]: { note: d[id]?.note ?? '', key: d[id]?.key, ...patch } }));
 
-  async function submit() {
-    if (!pending.length || missingNote.length) return;
-    setBusy(true);
+  async function submit(ids: string[]) {
+    if (sendingLock.current) return;
+    const targets = initialAsks.filter((a) => ids.includes(a.id) && open(a) && answerPayload(drafts[a.id] || { note: '' }));
+    if (!targets.length) return;
+    sendingLock.current = true;
+    setSendingIds(targets.map((a) => a.id));
     setSubmitError(null);
+    setResults((r) => {
+      const next = { ...r };
+      for (const a of targets) delete next[a.id];
+      return next;
+    });
     try {
       const res = await fetch('/api/hq/answers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          answers: pending.map((a) => ({ id: a.id, key: drafts[a.id].key, note: drafts[a.id].note.trim() || undefined })),
+          answers: targets.map((a) => ({ id: a.id, ...answerPayload(drafts[a.id] || { note: '' })! })),
         }),
       });
-      if (res.status === 401) throw new Error('Session expired. Sign in again; your picks are still here.');
-      const data = (await res.json()) as { results?: AnswerResult[]; error?: string };
+      if (res.status === 401) throw new Error('Session expired. Sign in again; what you typed is still here.');
+      let data: { results?: AnswerResult[]; error?: string } = {};
+      try {
+        data = (await res.json()) as { results?: AnswerResult[]; error?: string };
+      } catch {
+        throw new Error(res.ok ? 'Submit failed.' : `Submit failed (${res.status}).`);
+      }
       if (!res.ok || !data.results) throw new Error(data.error || `Submit failed (${res.status}).`);
       setResults((r) => {
         const next = { ...r };
@@ -217,10 +291,17 @@ export default function Inbox({ initialAsks, loadError, login }: { initialAsks: 
         return next;
       });
     } catch (e) {
-      // Nothing is cleared on failure.
-      setSubmitError((e as Error).message);
+      // Drafts stay put. A failed card keeps its option and note.
+      const message = e instanceof Error && e.message ? e.message : 'Submit failed.';
+      setSubmitError(message);
+      setResults((r) => {
+        const next = { ...r };
+        for (const a of targets) next[a.id] = { id: a.id, status: 'failed', message };
+        return next;
+      });
     } finally {
-      setBusy(false);
+      sendingLock.current = false;
+      setSendingIds(null);
     }
   }
 
@@ -252,8 +333,11 @@ export default function Inbox({ initialAsks, loadError, login }: { initialAsks: 
                   ask={a}
                   draft={drafts[a.id] || { note: '' }}
                   result={results[a.id]}
+                  sending={Boolean(sendingIds?.includes(a.id))}
+                  locked={sendingIds !== null}
                   onPick={(key) => setDraft(a.id, { key: drafts[a.id]?.key === key ? undefined : key })}
                   onNote={(note) => setDraft(a.id, { note })}
+                  onSubmit={() => submit([a.id])}
                 />
               ))}
             </div>
@@ -264,25 +348,28 @@ export default function Inbox({ initialAsks, loadError, login }: { initialAsks: 
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
           <div className="min-w-0 text-xs text-zinc-400">
-            {submitError ? (
+            {sendingIds ? (
+              <span>Sending {sendingIds.length}…</span>
+            ) : submitError ? (
               <span className="text-red-300">{submitError}</span>
-            ) : missingNote.length ? (
+            ) : commentNeedsNote.length > 0 && ready.length === 0 ? (
               <span className="text-amber-300">Add a note to each Comment only answer.</span>
             ) : (
               <>
-                {pending.length} selected
-                {answeredCount > 0 && <> · {answeredCount} recorded</>}
+                {ready.length} ready
+                {commentNeedsNote.length > 0 && <span className="text-amber-300"> · {commentNeedsNote.length} need a note</span>}
+                {answeredCount > 0 && <> · {answeredCount} sent</>}
                 {failedCount > 0 && <span className="text-red-300"> · {failedCount} failed</span>}
               </>
             )}
           </div>
           <button
             type="button"
-            onClick={submit}
-            disabled={busy || !pending.length || missingNote.length > 0}
+            onClick={() => submit(ready.map((a) => a.id))}
+            disabled={sendingIds !== null || ready.length === 0}
             className="shrink-0 rounded-xl bg-sky-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
           >
-            {busy ? 'Submitting…' : `Submit${pending.length ? ` ${pending.length}` : ''}`}
+            {sendingIds ? 'Submitting…' : `Submit${ready.length ? ` ${ready.length}` : ''}`}
           </button>
         </div>
       </div>
