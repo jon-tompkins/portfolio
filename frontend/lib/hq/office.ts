@@ -1,12 +1,14 @@
 // Live office counts from HQ_GITHUB_TOKEN. Read-only.
-// Queued = open issue labeled claude and not grok.
 // Back for QA = open issue labeled grok.
-// In progress is not a label, so it is 0 only when the search finished and the repo is visible.
+// In progress = labeled in-progress and not grok.
+// Queued = labeled claude, or labeled bob and not waiting on needs-jonto, and neither of the above.
+// So an ask Bob filed becomes Bob's queued work once HQ removes needs-jonto.
+// bob is only counted in the repos listed below; older repos use that label for unrelated backlogs.
 // A repo the token cannot read is unknown (null), never zero.
 import { OWNER_LOGIN } from './config';
 import { etStamp, readRepoAccess, searchOpenIssues, type OfficeSearchIssue } from './github';
 
-export const TRACKED_LABELS = ['needs-jonto', 'claude', 'grok'] as const;
+export const TRACKED_LABELS = ['needs-jonto', 'claude', 'bob', 'in-progress', 'grok'] as const;
 export type TrackedLabel = (typeof TRACKED_LABELS)[number];
 
 export const OFFICE_ROOMS = [
@@ -21,7 +23,7 @@ export const OFFICE_ROOMS = [
 export type RoomId = (typeof OFFICE_ROOMS)[number]['id'];
 
 /** Always probed. A 404/403 here is unknown, even when the repo has no public issues. */
-export const EXTRA_REPOS = ['portfolio', 'lobber'] as const;
+export const EXTRA_REPOS = ['portfolio', 'lobber', 'agent-dashboard'] as const;
 
 const PROBED_REPOS = [...OFFICE_ROOMS.map((room) => room.repo), ...EXTRA_REPOS];
 const TRACKED = new Set<string>(TRACKED_LABELS);
@@ -49,6 +51,7 @@ export type OfficeRoom = {
   back: Count;
   needsIssues: OfficeIssue[];
   queuedIssues: OfficeIssue[];
+  wipIssues: OfficeIssue[];
   backIssues: OfficeIssue[];
   health: 'green' | 'amber' | 'unknown';
   state: string;
@@ -63,6 +66,7 @@ export type ExtraRepo = {
   back: Count;
   needsIssues: OfficeIssue[];
   queuedIssues: OfficeIssue[];
+  wipIssues: OfficeIssue[];
   backIssues: OfficeIssue[];
 };
 
@@ -108,14 +112,16 @@ export function mergeSearchIssues(items: OfficeSearchIssue[]): OfficeIssue[] {
 type Bucket = {
   needs: number;
   queued: number;
+  wip: number;
   back: number;
   needsIssues: OfficeIssue[];
   queuedIssues: OfficeIssue[];
+  wipIssues: OfficeIssue[];
   backIssues: OfficeIssue[];
 };
 
 function emptyBucket(): Bucket {
-  return { needs: 0, queued: 0, back: 0, needsIssues: [], queuedIssues: [], backIssues: [] };
+  return { needs: 0, queued: 0, wip: 0, back: 0, needsIssues: [], queuedIssues: [], wipIssues: [], backIssues: [] };
 }
 
 function addIssue(bucket: Bucket, issue: OfficeIssue) {
@@ -127,7 +133,10 @@ function addIssue(bucket: Bucket, issue: OfficeIssue) {
   if (labels.has('grok')) {
     bucket.back += 1;
     bucket.backIssues.push(issue);
-  } else if (labels.has('claude')) {
+  } else if (labels.has('in-progress')) {
+    bucket.wip += 1;
+    bucket.wipIssues.push(issue);
+  } else if (labels.has('claude') || (labels.has('bob') && !labels.has('needs-jonto'))) {
     bucket.queued += 1;
     bucket.queuedIssues.push(issue);
   }
@@ -165,10 +174,11 @@ function asRoom(
     access: known ? 'visible' : access,
     needs,
     queued: known ? bucket.queued : null,
-    wip: known ? 0 : null,
+    wip: known ? bucket.wip : null,
     back: known ? bucket.back : null,
     needsIssues: known ? bucket.needsIssues : [],
     queuedIssues: known ? bucket.queuedIssues : [],
+    wipIssues: known ? bucket.wipIssues : [],
     backIssues: known ? bucket.backIssues : [],
     health,
     state,
@@ -182,10 +192,11 @@ function asExtra(repo: string, access: 'visible' | 'unknown', bucket: Bucket, co
     access,
     needs: known ? bucket.needs : null,
     queued: known ? bucket.queued : null,
-    wip: known ? 0 : null,
+    wip: known ? bucket.wip : null,
     back: known ? bucket.back : null,
     needsIssues: known ? bucket.needsIssues : [],
     queuedIssues: known ? bucket.queuedIssues : [],
+    wipIssues: known ? bucket.wipIssues : [],
     backIssues: known ? bucket.backIssues : [],
   };
 }
@@ -246,7 +257,7 @@ export function classifyOfficeIssues(
   };
 }
 
-/** Open needs-jonto, claude, and grok issues across jon-tompkins, plus a visibility probe per known repo. */
+/** Open issues with a tracked label across jon-tompkins, plus a visibility probe per known repo. */
 export async function fetchOfficeSnapshot(now = new Date()): Promise<OfficeSnapshot> {
   const [probes, searches] = await Promise.all([
     Promise.all(PROBED_REPOS.map(async (repo) => [repo, await readRepoAccess(repo)] as const)),
@@ -257,7 +268,12 @@ export async function fetchOfficeSnapshot(now = new Date()): Promise<OfficeSnaps
   const access: Record<string, 'visible' | 'unknown'> = {};
   for (const [repo, status] of probes) access[repo] = status;
   const incomplete = searches.some((result) => result.incomplete);
-  const issues = mergeSearchIssues(searches.flatMap((result) => result.issues));
+  const probed = new Set<string>(PROBED_REPOS);
+  const issues = mergeSearchIssues(
+    searches.flatMap((result, i) =>
+      TRACKED_LABELS[i] === 'bob' ? result.issues.filter((issue) => probed.has(canonicalRepo(issue.repo))) : result.issues,
+    ),
+  );
   const snapshot = classifyOfficeIssues(issues, access, { countsReliable: !incomplete });
   snapshot.fetchedAt = etStamp(now);
   return snapshot;

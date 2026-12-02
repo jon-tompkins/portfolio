@@ -19,6 +19,7 @@ function unknownRoom(id: RoomId): OfficeRoom {
     back: null,
     needsIssues: [],
     queuedIssues: [],
+    wipIssues: [],
     backIssues: [],
     health: 'unknown',
     state: 'GitHub counts unknown',
@@ -88,10 +89,10 @@ function RoomPills({ room }: { room: OfficeRoom }) {
   return (
     <>
       <span className={room.needs ? 'pill need' : 'pill muted'}>needs Jonto {room.needs}</span>
-      {room.queued ? <span className="pill claude">Claude queued {room.queued}</span> : null}
+      {room.queued ? <span className="pill claude">queued {room.queued}</span> : null}
       {room.wip ? <span className="pill claude">in progress {room.wip}</span> : null}
       {room.back ? <span className="pill qa">back for QA {room.back}</span> : null}
-      {!room.queued && !room.wip && !room.back ? <span className="pill muted">no Claude queue</span> : null}
+      {!room.queued && !room.wip && !room.back ? <span className="pill muted">nothing queued</span> : null}
     </>
   );
 }
@@ -128,13 +129,14 @@ function Ticket({ issue, kind }: { issue: OfficeIssue; kind?: 'back' }) {
       <a href={issue.url} target="_blank" rel="noreferrer noopener">
         {issue.repo} #{issue.number}
       </a>
+      {issue.labels.includes('bob') ? ' · Bob' : null}
       <br />
       {issue.title}
     </div>
   );
 }
 
-function collect(snapshot: OfficeSnapshot, key: 'queuedIssues' | 'backIssues' | 'needsIssues'): OfficeIssue[] {
+function collect(snapshot: OfficeSnapshot, key: 'queuedIssues' | 'wipIssues' | 'backIssues' | 'needsIssues'): OfficeIssue[] {
   return [...OFFICE_ROOMS.flatMap((room) => snapshot.rooms[room.id][key]), ...snapshot.extras.flatMap((extra) => extra[key])].sort(
     (a, b) => a.repo.localeCompare(b.repo) || a.number - b.number,
   );
@@ -188,6 +190,7 @@ export default function OfficeFloor({
         ? `Waiting on you · ${totals.needs} needs-jonto`
         : 'No open needs-jonto';
   const queued = snapshot ? collect(snapshot, 'queuedIssues') : [];
+  const wip = snapshot ? collect(snapshot, 'wipIssues') : [];
   const back = snapshot ? collect(snapshot, 'backIssues') : [];
   const needs = snapshot ? collect(snapshot, 'needsIssues') : [];
   const backByRepo = new Map<string, OfficeIssue[]>();
@@ -212,7 +215,7 @@ export default function OfficeFloor({
                   Jonto HQ <span>Floor 1 · Member offices</span>
                 </h1>
                 <p>
-                  Issue counts loaded {when} from GitHub: open issues, not pull requests, labeled needs-jonto, claude, or grok
+                  Issue counts loaded {when} from GitHub: open issues, not pull requests, labeled needs-jonto, claude, bob, in-progress, or grok
                   for jon-tompkins.
                   {snapshot && !snapshot.countsReliable ? ' Search did not finish, so counts are unknown, not zero.' : ''}
                   {snapshot && snapshot.unseenRepos.length
@@ -227,7 +230,7 @@ export default function OfficeFloor({
                   <b>{fmt(totals.needs)}</b> needs-jonto open
                 </div>
                 <div className="stat" data-total="queued">
-                  <b>{fmt(totals.queued)}</b> Claude queued · <b>{fmt(totals.wip)}</b> in progress
+                  <b>{fmt(totals.queued)}</b> queued · <b>{fmt(totals.wip)}</b> in progress
                 </div>
                 <div className="stat" data-total="back">
                   <b>{fmt(totals.back)}</b> back for QA
@@ -426,7 +429,7 @@ export default function OfficeFloor({
                   <div>
                     <h2>
                       <i className={`health ${totals.back === null && totals.queued === null ? 'unknown' : 'green'}`} />
-                      Claude · Engineering
+                      Claude + Bob · Engineering
                     </h2>
                     <div className="state">Dev bay · shared across teams</div>
                   </div>
@@ -452,7 +455,11 @@ export default function OfficeFloor({
                       <h3>
                         In progress <b>{fmt(totals.wip)}</b>
                       </h3>
-                      <div className="ticket empty">{totals.wip === null ? 'Unknown' : 'Not a GitHub label'}</div>
+                      {totals.wip === null ? <div className="ticket empty">Unknown. Unseen repos are not counted as zero.</div> : null}
+                      {totals.wip !== null && wip.length === 0 ? <div className="ticket empty">Nothing labeled in-progress</div> : null}
+                      {wip.map((issue) => (
+                        <Ticket key={`${issue.repo}#${issue.number}`} issue={issue} />
+                      ))}
                     </div>
                     <div className="col">
                       <h3>
@@ -618,9 +625,9 @@ export default function OfficeFloor({
                 <span>People and poses are a floor drawing, not live activity</span>
               </div>
               <div className="sources">
-                Source: GitHub search <code>is:open is:issue user:jon-tompkins</code> for labels needs-jonto, claude, and grok, at {when}. A
-                repo this token cannot read is unknown, never zero. Queued is claude without grok. Back for QA is grok. In progress is not a
-                label, so that count is 0 only when the search finished and every known repo was visible.
+                Source: GitHub search <code>is:open is:issue user:jon-tompkins</code> for labels needs-jonto, claude, bob, in-progress, and grok, at {when}. A
+                repo this token cannot read is unknown, never zero. Back for QA is grok. In progress is in-progress without grok. Queued is
+                claude, or bob once needs-jonto is off, with neither of those labels.
               </div>
             </footer>
             <section className="needs-list" aria-label="needs-jonto issues">

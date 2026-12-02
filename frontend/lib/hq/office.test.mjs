@@ -101,6 +101,23 @@ describe('hq office', { concurrency: false }, () => {
     assert.equal(snapshot.rooms.box.needsIssues.length, 0);
   });
 
+  test('in-progress is counted, and a bob ask is queued only after needs-jonto is removed', () => {
+    const snapshot = classifyOfficeIssues(
+      mergeSearchIssues([
+        issue('trancher', 1, 'Being worked on', ['claude', 'in-progress']),
+        issue('trancher', 2, 'Finished', ['in-progress', 'grok']),
+        issue('trancher', 3, 'Bob ask, unanswered', ['Bob', 'needs-jonto']),
+        issue('trancher', 4, 'Bob ask, answered', ['Bob']),
+      ]),
+      { trancher: 'visible' },
+    );
+    const room = snapshot.rooms.tr;
+    assert.deepEqual([room.needs, room.queued, room.wip, room.back], [1, 1, 1, 1]);
+    assert.equal(room.wipIssues[0].number, 1);
+    assert.equal(room.queuedIssues[0].number, 4);
+    assert.equal(snapshot.rooms.mj.wip, null);
+  });
+
   test('an unfinished search does not turn missing issues into zeros', () => {
     const snapshot = classifyOfficeIssues(
       [issue('junto', 1, 'Seen', ['needs-jonto'])],
@@ -140,7 +157,7 @@ describe('hq office', { concurrency: false }, () => {
       'Choose the new product name',
       'Do not show this pull request',
       'GitHub unknown',
-      'Claude queued',
+      'Back for QA',
     ];
     for (const marker of leaked) assert.equal(html.includes(marker), false, marker);
   });
@@ -213,7 +230,7 @@ describe('hq office', { concurrency: false }, () => {
     const sd = roomSlice(html, 'sd');
     assert.match(sd, /needs Jonto 1/);
     assert.match(sd, /back for QA 1/);
-    assert.equal(sd.includes('Claude queued'), false);
+    assert.equal(/queued \d/.test(sd), false);
 
     const box = roomSlice(html, 'box');
     assert.match(box, /GitHub unknown/);
