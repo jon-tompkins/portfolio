@@ -89,3 +89,26 @@ test('empty body never throws', () => {
   assert.equal(p.parsed, false);
   assert.equal(p.context, '');
 });
+
+test('a bold key with the text after it uses the first sentence as the button label', () => {
+  const body = `**Ask:** Sending is blocked.
+
+**Options:**
+- **A (pick):** Keep the address requirement. Enter it yourself at \`/admin/free-editions\`.
+- **B:** Drop the address requirement so free editions can send without it. I would not pick this.
+- **C:** Leave free editions off for now.
+
+**Unblocks:** Box QA re-checks.`;
+  const ask = parseAskBody(body);
+  assert.equal(ask.parsed, true);
+  assert.deepEqual(
+    ask.options.map((o) => [o.key, o.label, Boolean(o.recommended)]),
+    [
+      ['A', 'Keep the address requirement', true],
+      ['B', 'Drop the address requirement so free editions can send without it', false],
+      ['C', 'Leave free editions off for now', false],
+    ],
+  );
+  assert.equal(ask.options[0].detail, 'Enter it yourself at `/admin/free-editions`.');
+  assert.equal(ask.options[2].detail, undefined);
+});

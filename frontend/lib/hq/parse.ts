@@ -104,9 +104,14 @@ export function parseOptionChunk(raw: string): AskOption | null {
     recommended = true;
     label = inlinePick[1];
     detail = [inlinePick[2], inlinePick[3], tail].filter(Boolean).join(' ');
-  } else if (bold) {
+  } else if (bold && rest.trim()) {
     label = rest;
     detail = tail;
+  } else if (bold) {
+    // "**A (pick):** Keep the address. Enter it yourself ..." has only the key in bold.
+    const s = splitFirstSentence(tail);
+    label = s.label;
+    detail = s.detail;
   } else {
     const s = splitFirstSentence(rest);
     label = s.label;
