@@ -64,6 +64,12 @@ async function gh<T>(path: string, init: RequestInit = {}): Promise<T> {
       const j = await res.json();
       if (j?.message) msg = `${res.status} ${j.message}`;
     } catch {}
+    // GitHub answers 403 for a spent rate limit as well as for no access. Callers treat 403
+    // as "this token cannot read the repo", so a rate limit must not look like one.
+    const limited =
+      res.status === 429 ||
+      (res.status === 403 && (res.headers?.get('x-ratelimit-remaining') === '0' || res.headers?.has('retry-after') || /rate limit/i.test(msg)));
+    if (limited) throw new GitHubError('GitHub rate limit reached. Wait a minute, then reload.', 429);
     throw new GitHubError(`GitHub ${msg}`, res.status);
   }
   if (res.status === 204) return undefined as T;

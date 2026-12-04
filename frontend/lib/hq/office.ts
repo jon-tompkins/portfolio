@@ -257,24 +257,25 @@ export function classifyOfficeIssues(
   };
 }
 
+/** One search for every tracked label ("label:a,b" is OR). Search is limited to 30 calls a minute. */
+export const OFFICE_QUERY = `is:open is:issue label:${TRACKED_LABELS.join(',')} user:${OWNER_LOGIN}`;
+
 /** Open issues with a tracked label across jon-tompkins, plus a visibility probe per known repo. */
 export async function fetchOfficeSnapshot(now = new Date()): Promise<OfficeSnapshot> {
-  const [probes, searches] = await Promise.all([
+  const [probes, search] = await Promise.all([
     Promise.all(PROBED_REPOS.map(async (repo) => [repo, await readRepoAccess(repo)] as const)),
-    Promise.all(
-      TRACKED_LABELS.map((label) => searchOpenIssues(`is:open is:issue label:${label} user:${OWNER_LOGIN}`)),
-    ),
+    searchOpenIssues(OFFICE_QUERY),
   ]);
   const access: Record<string, 'visible' | 'unknown'> = {};
   for (const [repo, status] of probes) access[repo] = status;
-  const incomplete = searches.some((result) => result.incomplete);
   const probed = new Set<string>(PROBED_REPOS);
+  // bob only means "Bob's queue" in the repos listed above. Elsewhere it is an old backlog label.
   const issues = mergeSearchIssues(
-    searches.flatMap((result, i) =>
-      TRACKED_LABELS[i] === 'bob' ? result.issues.filter((issue) => probed.has(canonicalRepo(issue.repo))) : result.issues,
+    search.issues.map((issue) =>
+      probed.has(canonicalRepo(issue.repo)) ? issue : { ...issue, labels: issue.labels.filter((label) => label !== 'bob') },
     ),
   );
-  const snapshot = classifyOfficeIssues(issues, access, { countsReliable: !incomplete });
+  const snapshot = classifyOfficeIssues(issues, access, { countsReliable: !search.incomplete });
   snapshot.fetchedAt = etStamp(now);
   return snapshot;
 }

@@ -3,7 +3,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { hqAccess } from './gate.ts';
-import { classifyOfficeIssues, mergeSearchIssues } from './office.ts';
+import { classifyOfficeIssues, fetchOfficeSnapshot, mergeSearchIssues } from './office.ts';
 import { signInWithPassword } from './password.ts';
 import OfficeFloor from '../../app/(hq)/hq/office/OfficeFloor.tsx';
 import { renderOffice } from '../../app/(hq)/hq/office/screen.tsx';
@@ -197,8 +197,10 @@ describe('hq office', { concurrency: false }, () => {
     globalThis.fetch = async (url) => {
       const u = decodeURIComponent(String(url));
       if (u.includes('/search/issues')) {
-        const key = Object.keys(searches).find((label) => u.includes(label));
-        const items = (searches[key] || []).map((item) => ({
+        // One query with "label:a,b,c" (OR). Return every list it names, duplicates included.
+        const wanted = (/label:(\S+)/.exec(u)?.[1] || '').split(',');
+        const found = wanted.flatMap((label) => searches[`label:${label}`] || []);
+        const items = found.map((item) => ({
           number: item.number,
           title: item.title,
           html_url: item.url,
@@ -274,5 +276,51 @@ describe('hq office', { concurrency: false }, () => {
     assert.equal(html.includes('needs Jonto 0'), false);
     assert.equal(html.includes('HQ_GITHUB_TOKEN'), true);
     assert.equal(html.includes(TOKEN), false);
+  });
+
+  test('one search covers every label, and bob only counts in the listed repos', async () => {
+    useEnv('correct-horse', SECRET, TOKEN);
+    let searches = 0;
+    globalThis.fetch = async (url) => {
+      const u = decodeURIComponent(String(url));
+      if (u.includes('/search/issues')) {
+        searches += 1;
+        assert.match(u, /label:needs-jonto,claude,bob,in-progress,grok /);
+        const item = (repo, number, labels) => ({
+          number,
+          title: `${repo} ${number}`,
+          html_url: `https://github.com/jon-tompkins/${repo}/issues/${number}`,
+          repository_url: `https://api.github.com/repos/jon-tompkins/${repo}`,
+          labels: labels.map((name) => ({ name })),
+        });
+        const items = [
+          item('trancher', 27, ['needs-jonto', 'Bob']),
+          item('trancher', 30, ['Bob']),
+          item('aegis-public', 34, ['bob', 'aegis']),
+          item('aegis-public', 35, ['bob', 'in-progress']),
+        ];
+        return Response.json({ items, total_count: items.length, incomplete_results: false });
+      }
+      return Response.json({ name: 'repo' });
+    };
+    const snapshot = await fetchOfficeSnapshot();
+    assert.equal(searches, 1);
+    assert.equal(snapshot.rooms.tr.needs, 1);
+    assert.equal(snapshot.rooms.tr.queued, 1);
+    assert.deepEqual(snapshot.extras.map((extra) => extra.repo), ['portfolio', 'lobber', 'agent-dashboard', 'aegis-public']);
+    const aegis = snapshot.extras.find((extra) => extra.repo === 'aegis-public');
+    assert.equal(aegis.queued, 0);
+    assert.equal(aegis.wip, 1);
+  });
+
+  test('a spent rate limit is an error, never "this token cannot read the repo"', async () => {
+    useEnv('correct-horse', SECRET, TOKEN);
+    const signed = signInWithPassword('correct-horse');
+    globalThis.fetch = async () =>
+      Response.json({ message: 'API rate limit exceeded for user ID 1.' }, { status: 403, headers: { 'x-ratelimit-remaining': '0' } });
+    await assert.rejects(fetchOfficeSnapshot(), /rate limit reached/);
+    const html = renderToStaticMarkup(await renderOffice({ cookie: signed.session }));
+    assert.match(html, /GitHub rate limit reached\. Wait a minute, then reload\./);
+    assert.equal(html.includes('Unseen by this token'), false);
   });
 });
