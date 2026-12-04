@@ -21,7 +21,19 @@ type GhIssue = {
   labels: ({ name?: string } | string)[];
   pull_request?: unknown;
 };
-type GhComment = { body?: string; created_at: string; html_url: string; user?: { login?: string } | null };
+type GhComment = {
+  body?: string;
+  created_at: string;
+  html_url: string;
+  user?: { login?: string } | null;
+  author_association?: string;
+};
+
+// Some of these repos are public, so anyone can comment on an ask. Only a comment from an
+// account with write access can count as an HQ decision that was already posted.
+const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+const isHqDecision = (c: GhComment) =>
+  (c.body || '').startsWith(DECISION_PREFIX) && TRUSTED_ASSOCIATIONS.has(c.author_association || '');
 
 export class GitHubError extends Error {
   status: number;
@@ -58,7 +70,8 @@ async function gh<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-const REPO_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+// A repo name, never a path segment like "." or "..".
+const REPO_RE = /^(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/;
 const repoOf = (repositoryUrl: string) => repositoryUrl.split('/').pop() || '';
 const hasLabel = (i: GhIssue) => i.labels.some((l) => (typeof l === 'string' ? l : l.name) === NEEDS_LABEL);
 
@@ -236,7 +249,7 @@ export async function recordAnswer(a: AnswerInput, when = etStamp()): Promise<An
     if (!resolved.ok) return { id, status: 'failed', message: resolved.message, url: issue.html_url };
 
     const comments = await listComments(repo, number, issue.comments);
-    const prior = comments.filter((c) => (c.body || '').startsWith(DECISION_PREFIX));
+    const prior = comments.filter(isHqDecision);
 
     if (resolved.mode === 'comment') {
       // Post the note and return. Do not touch labels.
@@ -255,7 +268,7 @@ export async function recordAnswer(a: AnswerInput, when = etStamp()): Promise<An
     // this exact HQ decision, so do not post it twice.
     const last = comments[comments.length - 1];
     const sameKey = `): ${resolved.key} — `;
-    const priorDecision = last && (last.body || '').startsWith(DECISION_PREFIX) && (last.body || '').includes(sameKey) ? last : undefined;
+    const priorDecision = last && isHqDecision(last) && (last.body || '').includes(sameKey) ? last : undefined;
 
     if (!hasLabel(issue)) {
       const answered = priorDecision || prior[prior.length - 1];

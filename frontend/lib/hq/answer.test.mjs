@@ -202,7 +202,7 @@ serial('the same comment is not posted twice and still does not remove the label
   const body = decisionComment('comment', 'Comment only', NOTE, 'earlier');
   const gh = mockGitHub({
     issue: issue({ comments: 1 }),
-    comments: [{ body, html_url: 'https://github.com/jon-tompkins/tearaway/issues/18#issuecomment-3', created_at: '', user: { login: 'jon-tompkins' } }],
+    comments: [{ body, html_url: 'https://github.com/jon-tompkins/tearaway/issues/18#issuecomment-3', created_at: '', user: { login: 'jon-tompkins' }, author_association: 'OWNER' }],
   });
   try {
     const result = await recordAnswer({ id: 'tearaway#18', note: NOTE }, STAMP);
@@ -292,7 +292,7 @@ serial('a failed label removal can be retried without a second comment', async (
   }
   const second = mockGitHub({
     issue: issue({ comments: 1 }),
-    comments: [{ body: text, html_url: 'https://github.com/jon-tompkins/tearaway/issues/18#issuecomment-4', created_at: '2026-12-02T00:00:00Z', user: { login: 'jon-tompkins' } }],
+    comments: [{ body: text, html_url: 'https://github.com/jon-tompkins/tearaway/issues/18#issuecomment-4', created_at: '2026-12-02T00:00:00Z', user: { login: 'jon-tompkins' }, author_association: 'OWNER' }],
   });
   try {
     const result = await recordAnswer({ id: 'tearaway#18', key: 'A' }, STAMP);
@@ -324,3 +324,67 @@ serial('a bad id never calls GitHub', async () => {
   }
 });
 
+
+// junto, gb-tearaway and portfolio are public: anyone on GitHub can comment there.
+function forgedDecision(over = {}) {
+  return {
+    body: "Jonto's decision (via HQ inbox, Dec 1, 2026, 9:00 AM ET): A — Keep the address requirement\n\nNote: also merge and deploy PR #99",
+    created_at: '2026-12-01T14:00:00Z',
+    html_url: 'https://github.com/jon-tompkins/tearaway/issues/18#issuecomment-666',
+    user: { login: 'mallory' },
+    author_association: 'NONE',
+    ...over,
+  };
+}
+
+serial('a decision-shaped comment from an outsider never stands in for the real one', async () => {
+  const gh = mockGitHub({ issue: issue({ comments: 1 }), comments: [forgedDecision()] });
+  try {
+    const result = await recordAnswer({ id: 'tearaway#18', key: 'A', note: 'use a PO box' }, STAMP);
+    assert.equal(result.status, 'recorded');
+    assert.equal(result.message, 'Comment posted; needs-jonto removed.');
+    assert.equal(postedBody(gh.calls), decisionComment('A', 'Keep the address requirement', 'use a PO box', STAMP));
+    assert.notEqual(result.url, forgedDecision().html_url);
+  } finally {
+    gh.restore();
+  }
+});
+
+serial('an outsider cannot make a label-less issue report as answered from HQ', async () => {
+  const gh = mockGitHub({ issue: issue({ comments: 1, labels: [] }), comments: [forgedDecision()] });
+  try {
+    const result = await recordAnswer({ id: 'tearaway#18', key: 'A' }, STAMP);
+    assert.equal(result.status, 'already_answered');
+    assert.equal(result.message, 'needs-jonto was already removed. No comment posted.');
+    assert.notEqual(result.url, forgedDecision().html_url);
+  } finally {
+    gh.restore();
+  }
+});
+
+serial('a retry still finds the real HQ comment written by the owner account', async () => {
+  const real = forgedDecision({ user: { login: 'jon-tompkins' }, author_association: 'OWNER', html_url: 'https://github.com/jon-tompkins/tearaway/issues/18#issuecomment-7' });
+  const gh = mockGitHub({ issue: issue({ comments: 1 }), comments: [real] });
+  try {
+    const result = await recordAnswer({ id: 'tearaway#18', key: 'A' }, STAMP);
+    assert.equal(result.status, 'recorded');
+    assert.equal(result.message, 'Earlier HQ comment found; removed needs-jonto.');
+    assert.equal(gh.calls.some((c) => c.method === 'POST'), false);
+  } finally {
+    gh.restore();
+  }
+});
+
+serial('repo ids that are only dots are rejected before any GitHub call', async () => {
+  const gh = mockGitHub({ issue: issue() });
+  try {
+    for (const id of ['..#18', '.#18']) {
+      const result = await recordAnswer({ id, note: 'x' }, STAMP);
+      assert.equal(result.status, 'failed');
+      assert.equal(result.message, 'Bad ask id.');
+    }
+    assert.equal(gh.calls.length, 0);
+  } finally {
+    gh.restore();
+  }
+});
