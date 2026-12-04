@@ -7,6 +7,7 @@ export const AUTH_MESSAGES = {
   denied: 'Not authorized.',
   error: 'Sign-in failed. Try again.',
   unavailable: 'Sign-in is not available.',
+  slow: 'Too many tries. Wait 10 minutes, then try again.',
 } as const;
 
 export type HqAccess =
