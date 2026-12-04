@@ -1,5 +1,6 @@
 // Server-only HQ configuration. Every value comes from Vercel env.
 // Never import this file from a client component.
+import { createHmac } from 'crypto';
 
 /** The only GitHub account allowed into /hq (login and numeric id must both match). */
 export const OWNER_LOGIN = 'jon-tompkins';
@@ -24,6 +25,17 @@ export function oauthConfig(): { clientId: string; clientSecret: string } | null
 export function sessionSecret(): string | null {
   const s = process.env.HQ_SESSION_SECRET;
   return s && s.length >= 32 ? s : null;
+}
+
+/**
+ * Key that signs the session cookie. It is derived from the secret and the password,
+ * so changing HQ_PASSWORD signs out every existing session.
+ */
+export function sessionKey(): string | null {
+  const secret = sessionSecret();
+  const password = hqPassword();
+  if (!secret || !password) return null;
+  return createHmac('sha256', secret).update(`hq-session-v2\n${password}`).digest('base64url');
 }
 
 /** Site password. Missing or empty => the gate stays shut and no asks are loaded. */

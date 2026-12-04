@@ -2,7 +2,7 @@
 // Password sign-in writes that pair; a GitHub OAuth callback, if used, still
 // discards the access token after the check.
 import { createHmac, timingSafeEqual } from 'crypto';
-import { OWNER_ID, OWNER_LOGIN, SESSION_TTL_SECONDS, sessionSecret } from './config';
+import { OWNER_ID, OWNER_LOGIN, SESSION_TTL_SECONDS, sessionKey } from './config';
 
 export type HqUser = { login: string; id: number };
 
@@ -11,7 +11,7 @@ function sign(body: string, key: string): string {
 }
 
 export function signSession(user: HqUser): string | null {
-  const key = sessionSecret();
+  const key = sessionKey();
   if (!key) return null;
   const body = Buffer.from(
     JSON.stringify({ login: user.login, id: user.id, exp: Date.now() + SESSION_TTL_SECONDS * 1000 }),
@@ -20,7 +20,7 @@ export function signSession(user: HqUser): string | null {
 }
 
 export function readSession(cookie: string | undefined): HqUser | null {
-  const key = sessionSecret();
+  const key = sessionKey();
   if (!cookie || !key) return null;
   const [body, mac] = cookie.split('.');
   if (!body || !mac) return null;

@@ -73,3 +73,22 @@ test('wrong or missing password never opens an owner session, and missing env fa
     useEnv(previous.password, previous.secret);
   }
 });
+
+test('changing the password signs out sessions made with the old one', () => {
+  const previous = { password: process.env.HQ_PASSWORD, secret: process.env.HQ_SESSION_SECRET };
+  try {
+    useEnv('correct-horse', SECRET);
+    const old = signInWithPassword('correct-horse');
+    assert.equal(old.ok, true);
+    assert.deepEqual(ownerFromCookie(old.session), { login: 'jon-tompkins', id: 22307521 });
+
+    useEnv('battery-staple', SECRET);
+    assert.equal(ownerFromCookie(old.session), null);
+    assert.equal(readSession(old.session), null);
+    const fresh = signInWithPassword('battery-staple');
+    assert.equal(fresh.ok, true);
+    assert.deepEqual(ownerFromCookie(fresh.session), { login: 'jon-tompkins', id: 22307521 });
+  } finally {
+    useEnv(previous.password, previous.secret);
+  }
+});
