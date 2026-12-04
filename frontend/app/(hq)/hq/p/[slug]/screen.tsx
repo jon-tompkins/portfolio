@@ -4,7 +4,8 @@ import { HqHeader } from '../../HqHeader';
 import { SUITE_BOTS } from '../../office/drawing';
 import { OWNER_LOGIN } from '@/lib/hq/config';
 import { hqAccess } from '@/lib/hq/gate';
-import { CARD_REPO, fetchProject, findProject, holderOf, httpsUrl, xProfile, type ProjectView } from '@/lib/hq/projects';
+import { OFFICE_ROOMS } from '@/lib/hq/office';
+import { CARD_REPO, fetchProject, findProject, holderOf, httpsUrl, projectSlug, xProfile, type ProjectView } from '@/lib/hq/projects';
 
 const HOLDER_ORDER = ['Jonto', 'Bob', 'Benji', 'Claude', 'Grok QA'];
 
@@ -34,7 +35,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Issues({ issues }: { issues: ProjectView['issues'] }) {
+function Issues({ issues, repo }: { issues: ProjectView['issues']; repo: string }) {
   if (!issues) return <p className="text-sm text-amber-300">This token cannot read the repo, so issues are unknown, not zero.</p>;
   if (!issues.length) return <p className="text-sm text-zinc-400">No open issues.</p>;
   const groups = new Map<string, typeof issues>();
@@ -56,7 +57,15 @@ function Issues({ issues }: { issues: ProjectView['issues'] }) {
           <ul className="divide-y divide-zinc-800">
             {list.map((issue) => (
               <li key={issue.number} className="py-1.5 text-sm">
-                <Ext href={issue.url}>#{issue.number}</Ext> {issue.title}
+                <Ext href={issue.url}>#{issue.number}</Ext> {issue.title.replace(/^\s*\[[^\]]{1,40}\]\s*/, '')}
+                {who === 'Jonto' ? (
+                  <a
+                    href={`/hq#${encodeURIComponent(`${repo}#${issue.number}`)}`}
+                    className="ml-2 whitespace-nowrap rounded-full border border-amber-700 px-2 py-0.5 text-xs text-amber-300 hover:bg-amber-950"
+                  >
+                    Answer in inbox
+                  </a>
+                ) : null}
                 {issue.labels.includes('in-progress') ? (
                   <span className="ml-2 rounded-full bg-emerald-900 px-2 py-0.5 text-xs text-emerald-200">in progress</span>
                 ) : null}
@@ -140,7 +149,7 @@ export async function renderProject({ slug, cookie, auth }: { slug: string; cook
               </Panel>
             ) : null}
             <Panel title="Open issues, by who has the next move">
-              <Issues issues={view?.issues ?? null} />
+              <Issues issues={view?.issues ?? null} repo={meta.repo} />
             </Panel>
             {card ? (
               <p className="text-xs text-zinc-500">
@@ -148,7 +157,20 @@ export async function renderProject({ slug, cookie, auth }: { slug: string; cook
               </p>
             ) : null}
           </>
-        ) : null}
+        ) : (
+          <Panel title="Projects">
+            <p className="mb-2 text-sm text-zinc-400">There is no project at this address. Pick one:</p>
+            <ul className="space-y-1 text-sm">
+              {OFFICE_ROOMS.map((room) => (
+                <li key={room.id}>
+                  <a href={`/hq/p/${projectSlug(room.repo)}`} className="text-sky-300 underline-offset-2 hover:underline">
+                    {room.name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
       </main>
     </div>
   );

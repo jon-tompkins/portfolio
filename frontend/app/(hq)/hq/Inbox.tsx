@@ -88,7 +88,7 @@ function AskCard({
   return (
     <article
       id={ask.id}
-      className={`scroll-mb-28 rounded-2xl border p-4 sm:p-5 ${done ? 'border-emerald-900/60 bg-zinc-900/30' : 'border-zinc-800 bg-zinc-900/60'}`}
+      className={`scroll-mb-28 scroll-mt-24 rounded-2xl border p-4 sm:p-5 ${done ? 'border-emerald-900/60 bg-zinc-900/30' : 'border-zinc-800 bg-zinc-900/60'}`}
     >
       <header className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h3 className="text-base font-semibold leading-snug sm:text-lg">{ask.title}</h3>
